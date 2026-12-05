@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Linear Graph Plotter</title>
+  <style>
+    :root {
+      color-scheme: light;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      color: #172033;
+      background: #f3f6fb;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 28px 16px;
+    }
+
+    main {
+      width: min(880px, 100%);
+      padding: 30px;
+      border: 1px solid #e1e7f0;
+      border-radius: 20px;
+      background: white;
+      box-shadow: 0 16px 48px #243b5a12;
+    }
+
+    h1 { margin: 0; font-size: clamp(1.6rem, 4vw, 2rem); }
+    .intro { margin: 8px 0 24px; color: #596579; }
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: end;
+      gap: 12px;
+      margin-bottom: 12px;
+    }
+
+    label { display: grid; gap: 6px; font-size: .86rem; font-weight: 650; }
+
+    input {
+      width: 100%;
+      min-width: 90px;
+      padding: 11px 12px;
+      border: 1px solid #cbd4e1;
+      border-radius: 9px;
+      color: inherit;
+      font: inherit;
+    }
+
+    input:focus { outline: 3px solid #3b82f633; border-color: #3b82f6; }
+    .equation-field { flex: 1 1 260px; }
+    .range-field { flex: 0 1 125px; }
+
+    button {
+      min-height: 44px;
+      padding: 0 18px;
+      border: 0;
+      border-radius: 9px;
+      background: #2563eb;
+      color: white;
+      font: inherit;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    button:hover { background: #1d4ed8; }
+    button:focus-visible { outline: 3px solid #3b82f666; outline-offset: 2px; }
+    .message { min-height: 24px; margin: 8px 0 12px; color: #596579; font-size: .92rem; }
+    .message.error { color: #b42318; }
+
+    .plot {
+      height: min(55vh, 440px);
+      min-height: 280px;
+      overflow: hidden;
+      border: 1px solid #e1e7f0;
+      border-radius: 12px;
+      background: #fff;
+    }
+
+    canvas { display: block; width: 100%; height: 100%; }
+    .hint { margin: 14px 0 0; color: #69758a; font-size: .85rem; }
+
+    @media (max-width: 520px) {
+      main { padding: 22px 16px; }
+      .controls { gap: 10px; }
+      .range-field { flex: 1 1 95px; }
+      button { flex: 1 1 100%; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Linear Graph Plotter</h1>
+    <p class="intro">Enter a line equation and see its graph.</p>
+
+    <form id="graph-form">
+      <div class="controls">
+        <label class="equation-field" for="equation">
+          Equation
+          <input id="equation" value="y = 12x + 2" autocomplete="off" spellcheck="false">
+        </label>
+        <label class="range-field" for="x-min">X minimum
+          <input id="x-min" type="number" value="-10" step="any">
+        </label>
+        <label class="range-field" for="x-max">X maximum
+          <input id="x-max" type="number" value="10" step="any">
+        </label>
+        <button type="submit">Graph it</button>
+      </div>
+    </form>
+
+    <p id="message" class="message" role="status" aria-live="polite"></p>
+    <div class="plot">
+      <canvas id="graph" role="img" aria-label="Graph of y = 12x + 2"></canvas>
+    </div>
+    <p class="hint">Examples: <code>y = 12x + 2</code>, <code>y = -x + 3</code>, or <code>y = 5</code>.</p>
+  </main>
+
+  <script>
+    const form = document.querySelector("#graph-form");
+    const equationInput = document.querySelector("#equation");
+    const xMinInput = document.querySelector("#x-min");
+    const xMaxInput = document.querySelector("#x-max");
+    const message = document.querySelector("#message");
+    const canvas = document.querySelector("#graph");
+    const context = canvas.getContext("2d");
+
+    function parseEquation(value) {
+      const equation = value.toLowerCase().replace(/\s+/g, "");
+      if (!equation.startsWith("y=")) {
+        throw new Error("Write the equation in the form y = …");
+      }
+
+      const expression = equation.slice(2);
+      const termPattern = /([+-]?)(?:(\d+(?:\.\d*)?|\.\d+)?x|(\d+(?:\.\d*)?|\.\d+))/y;
+      let position = 0;
+      let slope = 0;
+      let intercept = 0;
+      let terms = 0;
+
+      while (position < expression.length) {
+        termPattern.lastIndex = position;
+        const match = termPattern.exec(expression);
+        if (!match) {
+          throw new Error("Use a linear equation, such as y = 12x + 2.");
+        }
+
+        const sign = match[1] === "-" ? -1 : 1;
+        if (match[0].endsWith("x")) {
+          slope += sign * (match[2] === undefined ? 1 : Number(match[2]));
+        } else {
+          intercept += sign * Number(match[3]);
+        }
+        position = termPattern.lastIndex;
+        terms += 1;
+      }
+
+      if (!terms || !Number.isFinite(slope) || !Number.isFinite(intercept)) {
+        throw new Error("Enter a valid linear equation, such as y = 12x + 2.");
+      }
+      return { slope, intercept };
+    }
+
+    function formatNumber(value) {
+      return Number(value.toPrecision(4)).toString();
+    }
+
+    function drawGraph() {
+      const { slope, intercept } = parseEquation(equationInput.value);
+      const xMin = Number(xMinInput.value);
+      const xMax = Number(xMaxInput.value);
+      if (!Number.isFinite(xMin) || !Number.isFinite(xMax) || xMin >= xMax) {
+        throw new Error("X minimum must be a number smaller than X maximum.");
+      }
+
+      const rect = canvas.getBoundingClientRect();
+      const pixelRatio = window.devicePixelRatio || 1;
+      canvas.width = Math.round(rect.width * pixelRatio);
+      canvas.height = Math.round(rect.height * pixelRatio);
+      context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+
+      const width = rect.width;
+      const height = rect.height;
+      const padding = { left: 58, right: 18, top: 20, bottom: 38 };
+      const plotWidth = width - padding.left - padding.right;
+      const plotHeight = height - padding.top - padding.bottom;
+      const yAtMin = slope * xMin + intercept;
+      const yAtMax = slope * xMax + intercept;
+      let yMin = Math.min(yAtMin, yAtMax);
+      let yMax = Math.max(yAtMin, yAtMax);
+      const yPadding = (yMax - yMin || 1) * 0.12;
+      yMin -= yPadding;
+      yMax += yPadding;
+
+      const xToPixel = (x) => padding.left + (x - xMin) / (xMax - xMin) * plotWidth;
+      const yToPixel = (y) => padding.top + (yMax - y) / (yMax - yMin) * plotHeight;
+      const xStep = niceStep((xMax - xMin) / 8);
+      const yStep = niceStep((yMax - yMin) / 6);
+
+      context.clearRect(0, 0, width, height);
+      context.font = "12px system-ui, sans-serif";
+      context.textBaseline = "middle";
+      context.lineWidth = 1;
+      context.strokeStyle = "#e9edf4";
+      context.fillStyle = "#69758a";
+
+      for (let x = Math.ceil(xMin / xStep) * xStep; x <= xMax; x += xStep) {
+        const pixelX = xToPixel(x);
+        context.beginPath();
+        context.moveTo(pixelX, padding.top);
+        context.lineTo(pixelX, height - padding.bottom);
+        context.stroke();
+        context.textAlign = "center";
+        context.fillText(formatNumber(x), pixelX, height - padding.bottom + 17);
+      }
+
+      for (let y = Math.ceil(yMin / yStep) * yStep; y <= yMax; y += yStep) {
+        const pixelY = yToPixel(y);
+        context.beginPath();
+        context.moveTo(padding.left, pixelY);
+        context.lineTo(width - padding.right, pixelY);
+        context.stroke();
+        context.textAlign = "right";
+        context.fillText(formatNumber(y), padding.left - 9, pixelY);
+      }
+
+      context.strokeStyle = "#7b8798";
+      context.lineWidth = 1.5;
+      if (xMin <= 0 && xMax >= 0) {
+        context.beginPath();
+        context.moveTo(xToPixel(0), padding.top);
+        context.lineTo(xToPixel(0), height - padding.bottom);
+        context.stroke();
+      }
+      if (yMin <= 0 && yMax >= 0) {
+        context.beginPath();
+        context.moveTo(padding.left, yToPixel(0));
+        context.lineTo(width - padding.right, yToPixel(0));
+        context.stroke();
+      }
+
+      context.strokeStyle = "#2563eb";
+      context.lineWidth = 3;
+      context.beginPath();
+      context.moveTo(xToPixel(xMin), yToPixel(yAtMin));
+      context.lineTo(xToPixel(xMax), yToPixel(yAtMax));
+      context.stroke();
+
+      const description = `Graph of y = ${slope}x + ${intercept}`;
+      canvas.setAttribute("aria-label", description);
+      message.classList.remove("error");
+      message.textContent = `Showing ${equationInput.value.trim()}  (slope ${formatNumber(slope)}, intercept ${formatNumber(intercept)}).`;
+    }
+
+    function niceStep(value) {
+      const power = Math.pow(10, Math.floor(Math.log10(value)));
+      const fraction = value / power;
+      const niceFraction = fraction <= 1 ? 1 : fraction <= 2 ? 2 : fraction <= 5 ? 5 : 10;
+      return niceFraction * power;
+    }
+
+    function updateGraph() {
+      try {
+        drawGraph();
+      } catch (error) {
+        message.classList.add("error");
+        message.textContent = error.message;
+      }
+    }
+
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      updateGraph();
+    });
+    window.addEventListener("resize", updateGraph);
+    updateGraph();
+  </script>
+</body>
+</html>
